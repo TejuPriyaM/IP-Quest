@@ -67,6 +67,7 @@ export async function POST(request: Request) {
     const result = await submitTeacherQuiz({
       jwt,
       topicId: body.topicId,
+      completionId: typeof body.completionId === 'string' ? body.completionId : undefined,
       answers: body.answers as TeacherQuizSubmission['answers'],
     });
     return NextResponse.json(result, { status: 200 });

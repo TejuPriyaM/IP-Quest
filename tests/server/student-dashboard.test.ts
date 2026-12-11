@@ -67,6 +67,14 @@ function history(score = 7) {
       lessonId: 'lesson-1', lessonTitle: 'Patent basics', score: 0, totalQuestions: 5,
       percentage: 0, completedAt: '2026-10-20T11:00:00.000Z', kind: 'assessment', responses: 'private',
     }],
+    gameCompletions: [{
+      attemptId: 'game-1',
+      topicId: 'topic-patent',
+      topicTitle: 'Patents',
+      gameId: 'patent-lab',
+      score: 200,
+      completedAt: '2026-10-20T12:00:00.000Z',
+    }],
   };
 }
 
@@ -119,6 +127,7 @@ describe('student dashboard data', () => {
     expect(dashboard.progress).toEqual([expect.objectContaining({ topicId: 'topic-patent', completionPercentage: 40 })]);
     expect(dashboard.averageCompletion).toBe(40);
     expect(dashboard.lessonAssessments[0]).toMatchObject({ score: 0, percentage: 0, lessonTitle: 'Patent basics' });
+    expect(dashboard.gameCompletions[0]).toMatchObject({ gameId: 'patent-lab', score: 200 });
     expect(dashboard.achievementGoals).toHaveLength(1);
     expect(dashboard.earnedAchievements).toBeNull();
     expect(dashboard.lessonReadingCompletion).toBeNull();
@@ -184,6 +193,7 @@ describe('student dashboard data', () => {
       levelAttempts: [],
       teacherQuizAttempts: [],
       lessonAssessments: [],
+      gameCompletions: [],
     }));
 
     const firstDashboard = await getStudentDashboard('first-student-jwt');
@@ -202,7 +212,13 @@ describe('student dashboard data', () => {
   it('returns real empty values when the student has no saved progress', async () => {
     mocks.profileGetRow.mockResolvedValueOnce({ $id: student.$id, user_id: student.$id, role: 'student' });
     mocks.listRows.mockResolvedValue({ rows: [] });
-    mocks.getQuizPerformanceHistoryForUserId.mockResolvedValue({ quizAttempts: [], levelAttempts: [], teacherQuizAttempts: [], lessonAssessments: [] });
+    mocks.getQuizPerformanceHistoryForUserId.mockResolvedValue({
+      quizAttempts: [],
+      levelAttempts: [],
+      teacherQuizAttempts: [],
+      lessonAssessments: [],
+      gameCompletions: [],
+    });
 
     const dashboard = await getStudentDashboard('student-jwt');
 

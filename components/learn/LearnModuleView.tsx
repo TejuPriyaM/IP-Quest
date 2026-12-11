@@ -6,6 +6,7 @@ import { BookOpen, CircleAlert, CircleCheck, CircleHelp, GraduationCap, Lightbul
 import LevelQuiz from '@/components/LevelQuiz';
 import QuizRunner from '@/components/QuizRunner';
 import LessonAssessment from '@/components/learn/LessonAssessment';
+import LessonQuizAssessment from '@/components/learn/LessonQuizAssessment';
 import AnimationVideo from '@/components/learn/AnimationVideo';
 import LearnSidebar from '@/components/learn/LearnSidebar';
 import ModuleIcon from '@/components/learn/ModuleIcon';
@@ -988,7 +989,12 @@ export default function LearnModuleView({ module }: LearnModuleViewProps) {
             </SectionCard>
           );
         }
-        return activeTopic ? <LessonAssessment topic={{ id: activeTopic.$id, title: activeTopic.title }} /> : (
+        return activeTopic ? (
+          <div className="space-y-6">
+            <LessonQuizAssessment topic={{ id: activeTopic.$id, title: activeTopic.title }} />
+            <LessonAssessment topic={{ id: activeTopic.$id, title: activeTopic.title }} />
+          </div>
+        ) : (
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
             <p className="text-lg font-bold text-slate-900">Assessment coming soon</p>
             <p className="mt-2 text-sm leading-6 text-slate-600">This module does not have a topic available for assessments yet.</p>

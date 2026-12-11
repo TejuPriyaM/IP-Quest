@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import * as THREE from 'three';
+import { createQuizJWT } from '@/lib/auth';
+import { notifyDashboardDataChanged } from '@/lib/dashboard-events';
 
 export type RegionObject = {
   id: string;
@@ -42,6 +44,8 @@ export type RegionGameContext = {
 
 export type Region3DGameProps = {
   title: string;
+  gameId: string;
+  topicKey: string;
   subtitle: string;
   description: string;
   accent: string;
@@ -71,6 +75,9 @@ type SavedGameSession = {
 type SavedGameProgress = Record<string, {
   complete?: boolean;
   xp?: number;
+  completionId?: string;
+  completionXp?: number;
+  serverSaved?: boolean;
   session?: SavedGameSession;
 }>;
 
@@ -85,6 +92,8 @@ const sourcePassage = 'Water the garden when the soil feels dry near the surface
 
 export default function Region3DGame({
   title,
+  gameId,
+  topicKey,
   subtitle,
   description,
   accent,
@@ -114,6 +123,9 @@ export default function Region3DGame({
   const [isTouchMode, setIsTouchMode] = useState(false);
   const [hint, setHint] = useState('');
   const [xp, setXp] = useState(0);
+  const [gameSaveError, setGameSaveError] = useState('');
+  const [gameSavePending, setGameSavePending] = useState(false);
+  const [completedGameXp, setCompletedGameXp] = useState(0);
   const [tutorialPanelOpen, setTutorialPanelOpen] = useState(true);
   const [progressLoaded, setProgressLoaded] = useState(false);
   const [joystickPosition, setJoystickPosition] = useState({ x: 0, y: 0 });
@@ -150,6 +162,53 @@ export default function Region3DGame({
     }),
     [activeObjective, inventory],
   );
+  const completionId = useRef('');
+  const savingGameRef = useRef(false);
+  const saveGameCompletion = useCallback(async (score: number) => {
+    if (savingGameRef.current) return;
+    savingGameRef.current = true;
+    setGameSavePending(true);
+    if (!completionId.current) completionId.current = crypto.randomUUID();
+    try {
+      const jwt = await createQuizJWT();
+      const response = await fetch('/api/games/complete', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${jwt}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          completionId: completionId.current,
+          gameId,
+          topicKey,
+          score,
+        }),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = typeof payload === 'object' && payload !== null && 'error' in payload && typeof payload.error === 'string'
+          ? payload.error
+          : 'Unable to save this game result.';
+        throw new Error(message);
+      }
+      setGameSaveError('');
+      notifyDashboardDataChanged();
+      try {
+        const saved = JSON.parse(localStorage.getItem('ip-quest-game-progress') ?? '{}') as SavedGameProgress;
+        localStorage.setItem('ip-quest-game-progress', JSON.stringify({
+          ...saved,
+          [title]: { ...saved[title], serverSaved: true },
+        }));
+      } catch (error) {
+        console.error('Unable to update the local game-save status.', error);
+      }
+    } catch (error) {
+      setGameSaveError(error instanceof Error ? error.message : 'Unable to save this game result.');
+    } finally {
+      savingGameRef.current = false;
+      setGameSavePending(false);
+    }
+  }, [gameId, title, topicKey]);
   const phaseRef = useRef(phase);
   const missionIndexRef = useRef(missionIndex);
   const completedObjectsRef = useRef(completedObjects);
@@ -200,6 +259,11 @@ export default function Region3DGame({
         setTutorialPanelOpen(false);
         setPhase(game.complete ? 'complete' : 'playing');
         setStatus(game.complete ? `${badge} earned! Your progress is saved.` : `Welcome back. Your progress in ${title} has been restored.`);
+        if (game.complete && game.completionId) {
+          completionId.current = game.completionId;
+          setCompletedGameXp(game.completionXp ?? 0);
+          if (!game.serverSaved) setGameSaveError('This game result has not been saved to your student account yet.');
+        }
       } else if (game) {
         localStorage.setItem('ip-quest-game-progress', JSON.stringify({
           ...saved,
@@ -792,13 +856,28 @@ export default function Region3DGame({
       setPhase('complete');
       setXp((value) => value + 50);
       setStatus(`${guide}: ${badge} earned! ${description}`);
+      const gameRewardPoints = xp + 90;
+      const id = crypto.randomUUID();
+      completionId.current = id;
+      setCompletedGameXp(gameRewardPoints);
       try {
         const key = 'ip-quest-game-progress';
         const saved = JSON.parse(localStorage.getItem(key) ?? '{}') as SavedGameProgress;
-        localStorage.setItem(key, JSON.stringify({ ...saved, [title]: { ...saved[title], complete: true, xp: (saved[title]?.xp ?? 0) + xp + 90 } }));
+        localStorage.setItem(key, JSON.stringify({
+          ...saved,
+          [title]: {
+            ...saved[title],
+            complete: true,
+            xp: (saved[title]?.xp ?? 0) + gameRewardPoints,
+            completionId: id,
+            completionXp: gameRewardPoints,
+            serverSaved: false,
+          },
+        }));
       } catch (error) {
         console.error('Unable to save game completion progress.', error);
       }
+      void saveGameCompletion(gameRewardPoints);
       return;
     }
     setMission(missions[missionIndex + 1].title);
@@ -806,7 +885,7 @@ export default function Region3DGame({
     setMissionIndex((value) => value + 1);
     setPhase('playing');
     setStatus(intro);
-  }, [badge, completedMissions, completedObjects, description, guide, intro, missionIndex, missions, phase, title, xp]);
+  }, [badge, completedMissions, completedObjects, description, guide, intro, missionIndex, missions, phase, saveGameCompletion, title, xp]);
 
   useEffect(() => {
     const root = gameRootRef.current;
@@ -1404,6 +1483,20 @@ export default function Region3DGame({
                     {conceptsLearned.map((concept) => <li key={concept}>{concept}</li>)}
                   </ul>
                   <p className="mt-3 text-xs font-semibold text-slate-300">{completedMissions} tasks completed</p>
+                  {gameSavePending && <p className="mt-3 text-sm text-sky-200" role="status">Saving game result...</p>}
+                  {gameSaveError && (
+                    <div className="mt-3" role="alert">
+                      <p className="text-sm text-rose-200">{gameSaveError}</p>
+                      <button
+                        type="button"
+                        onClick={() => void saveGameCompletion(completedGameXp)}
+                        disabled={gameSavePending}
+                        className="mt-3 rounded-lg border border-white/30 px-3 py-2 text-sm font-semibold disabled:opacity-50"
+                      >
+                        Retry saving result
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
               {phase === 'tutorial' && (

@@ -143,7 +143,14 @@ export async function getStudentDashboard(jwt: string) {
   const topics = new Map(topicRows
     .filter((topic) => topic.is_published === true && Boolean(getLearnModuleBySlug(topic.slug ?? topic.title ?? '')))
     .map((topic) => [topic.$id, topic.title ?? 'Learning topic']));
-  const progress = progressRows.flatMap((row) => {
+  const progressByTopic = new Map<string, {
+    topicId: string;
+    topicTitle: string;
+    completionPercentage: number;
+    bestScore: number | null;
+    lastAccessedAt: string | null;
+  }>();
+  for (const row of progressRows) {
     if (
       row.user_id !== user.$id ||
       typeof row.topic_id !== 'string' ||
@@ -151,15 +158,28 @@ export async function getStudentDashboard(jwt: string) {
       !Number.isInteger(row.completion_percentage) ||
       (row.completion_percentage as number) < 0 ||
       (row.completion_percentage as number) > 100
-    ) return [];
-    return [{
+    ) continue;
+
+    const current = progressByTopic.get(row.topic_id);
+    const lastAccessedAt = typeof row.last_accessed_at === 'string' ? row.last_accessed_at : null;
+    const rowBestScore = Number.isInteger(row.best_score) && (row.best_score as number) >= 0
+      ? row.best_score as number
+      : null;
+    const currentDate = current?.lastAccessedAt ? Date.parse(current.lastAccessedAt) : Number.NaN;
+    const rowDate = lastAccessedAt ? Date.parse(lastAccessedAt) : Number.NaN;
+    progressByTopic.set(row.topic_id, {
       topicId: row.topic_id,
       topicTitle: topics.get(row.topic_id) as string,
-      completionPercentage: row.completion_percentage as number,
-      bestScore: Number.isInteger(row.best_score) && (row.best_score as number) >= 0 ? row.best_score as number : null,
-      lastAccessedAt: typeof row.last_accessed_at === 'string' ? row.last_accessed_at : null,
-    }];
-  });
+      completionPercentage: Math.max(current?.completionPercentage ?? 0, row.completion_percentage as number),
+      bestScore: current?.bestScore === null || current?.bestScore === undefined
+        ? rowBestScore
+        : rowBestScore === null ? current.bestScore : Math.max(current.bestScore, rowBestScore),
+      lastAccessedAt: Number.isNaN(rowDate)
+        ? current?.lastAccessedAt ?? lastAccessedAt
+        : Number.isNaN(currentDate) || rowDate > currentDate ? lastAccessedAt : current?.lastAccessedAt ?? lastAccessedAt,
+    });
+  }
+  const progress = Array.from(progressByTopic.values());
 
   const quizAttempts = history.quizAttempts.map((attempt) => ({
     attemptId: attempt.attemptId,
@@ -206,7 +226,19 @@ export async function getStudentDashboard(jwt: string) {
     lessonId: attempt.lessonId,
     lessonTitle: attempt.lessonTitle,
   }));
-  const attempts = [...quizAttempts, ...levelAttempts, ...teacherQuizAttempts, ...lessonAssessments]
+  const gameCompletions = history.gameCompletions.map((attempt) => ({
+    attemptId: attempt.attemptId,
+    topicId: attempt.topicId,
+    topicTitle: attempt.topicTitle,
+    score: attempt.score,
+    totalQuestions: 0,
+    percentage: 0,
+    completedAt: attempt.completedAt,
+    kind: 'game' as const,
+    gameId: attempt.gameId,
+  }));
+  const scoredAttempts = [...quizAttempts, ...levelAttempts, ...teacherQuizAttempts, ...lessonAssessments];
+  const attempts = [...scoredAttempts, ...gameCompletions]
     .sort((first, second) => Date.parse(second.completedAt) - Date.parse(first.completedAt));
   const averageCompletion = progress.length > 0
     ? Math.round(progress.reduce((total, row) => total + row.completionPercentage, 0) / progress.length)
@@ -239,8 +271,9 @@ export async function getStudentDashboard(jwt: string) {
     levelAttempts,
     teacherQuizAttempts,
     lessonAssessments,
+    gameCompletions,
     recentAttempts: attempts.slice(0, 5),
-    currentQuizStreakDays: currentQuizStreakDays(attempts.map((attempt) => attempt.completedAt)),
+    currentQuizStreakDays: currentQuizStreakDays(scoredAttempts.map((attempt) => attempt.completedAt)),
     recommendedTopic: recommendedTopic ? { id: recommendedTopic[0], title: recommendedTopic[1] } : null,
     achievementGoals: achievementRows.filter((achievement) => achievement.is_active === true).map((achievement) => ({
       id: achievement.$id,

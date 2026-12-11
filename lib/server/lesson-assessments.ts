@@ -4,6 +4,7 @@ import { Client, ID, Query, TablesDB, type Models } from 'node-appwrite';
 import { appwriteConfig } from '@/lib/appwrite';
 import { getLearnModuleBySlug } from '@/lib/learn';
 import { LevelQuizError, verifyQuizStudent } from '@/lib/server/level-quiz';
+import { createActivityRowId, createScoredActivity, StudentActivityError } from '@/lib/server/student-activity';
 
 const topicsTableId = 'topics';
 const lessonsTableId = 'lessons';
@@ -224,6 +225,7 @@ export async function submitLessonAssessment(
   topicId: string,
   lessonId: string,
   answers: Array<{ questionId: string; selectedOption: string }>,
+  completionId?: string,
 ) {
   const user = await verifyStudent(jwt);
   if (!topicId.trim() || !lessonId.trim() || !Array.isArray(answers) || answers.length === 0) {
@@ -269,9 +271,13 @@ export async function submitLessonAssessment(
   });
 
   const completedAt = new Date().toISOString();
-  let attempt: Models.Row;
+  let attempt: Models.Row & {
+    score: number;
+    total_questions: number;
+    completed_at: string;
+  };
   try {
-    attempt = await getPrivilegedTables().createRow<Models.Row & {
+    ({ attempt } = await createScoredActivity<Models.Row & {
       user_id: string;
       topic_id: string;
       score: number;
@@ -280,9 +286,13 @@ export async function submitLessonAssessment(
       status: string;
       responses: string;
     }>({
+      tables: getPrivilegedTables(),
       databaseId: getDatabaseId(),
-      tableId: quizAttemptsTableId,
-      rowId: ID.unique(),
+      userId: user.$id,
+      topicId,
+      rowId: completionId
+        ? createActivityRowId(user.$id, `lesson-assessment:${topicId}:${lessonId}:${completionId}`)
+        : ID.unique(),
       data: {
         user_id: user.$id,
         topic_id: topicId,
@@ -292,20 +302,26 @@ export async function submitLessonAssessment(
         status: 'completed',
         responses: JSON.stringify({ version: 1, kind: 'lesson_assessment', lessonId }),
       },
-    });
-  } catch {
+      score,
+      totalQuestions: questions.length,
+      completedAt,
+    }));
+  } catch (error) {
+    if (error instanceof StudentActivityError) {
+      throw new LessonAssessmentError(error.message, 500);
+    }
     throw new LessonAssessmentError('Unable to save your assessment result.', 500);
   }
 
   return {
     attemptId: attempt.$id,
-    completedAt,
+    completedAt: attempt.completed_at,
     topicId,
     lessonId,
     lessonTitle: lesson.title,
-    score,
-    totalQuestions: questions.length,
-    percentage: Math.round((score / questions.length) * 100),
+    score: attempt.score,
+    totalQuestions: attempt.total_questions,
+    percentage: Math.round((attempt.score / attempt.total_questions) * 100),
     review,
   };
 }

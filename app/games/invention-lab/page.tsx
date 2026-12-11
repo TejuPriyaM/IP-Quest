@@ -29,6 +29,8 @@ export default function InventionLabPage() {
   return (
     <Region3DGame
       title="PATENT LAB"
+      gameId="patent-lab"
+      topicKey="patent"
       subtitle="Help build a water-saving garden machine"
       description="Find the missing parts, put the machine together, and test how its soil sensor saves water."
       accent="from-sky-500 via-blue-500 to-cyan-600"

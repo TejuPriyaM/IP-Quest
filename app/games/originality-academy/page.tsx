@@ -30,6 +30,8 @@ export default function OriginalityAcademyPage() {
   return (
     <Region3DGame
       title="ORIGINALITY ACADEMY"
+      gameId="originality-academy"
+      topicKey="plagiarism"
       subtitle="Check a source, revise your draft, and give credit"
       description="Compare a school-garden project with its guide, learn when ideas need a citation, and practice paraphrasing or quoting fairly."
       accent="from-amber-400 via-yellow-500 to-orange-600"

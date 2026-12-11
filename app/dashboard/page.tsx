@@ -21,6 +21,7 @@ type DashboardAttempt = {
   | { kind: 'level'; level: number; passed: boolean }
   | { kind: 'teacher'; passed: boolean }
   | { kind: 'assessment'; lessonId: string; lessonTitle: string }
+  | { kind: 'game'; gameId: string }
 );
 
 type DashboardData = {
@@ -44,6 +45,7 @@ type DashboardData = {
   levelAttempts: DashboardAttempt[];
   teacherQuizAttempts: DashboardAttempt[];
   lessonAssessments: DashboardAttempt[];
+  gameCompletions: DashboardAttempt[];
   recentAttempts: DashboardAttempt[];
   currentQuizStreakDays: number;
   recommendedTopic: { id: string; title: string } | null;
@@ -71,6 +73,7 @@ function getAttemptLabel(attempt: DashboardAttempt) {
   if (attempt.kind === 'quiz') return `${attempt.topicTitle} quiz`;
   if (attempt.kind === 'level') return `${attempt.topicTitle} · Level ${attempt.level}`;
   if (attempt.kind === 'teacher') return `${attempt.topicTitle} · Teacher Quiz`;
+  if (attempt.kind === 'game') return attempt.gameId.replace(/[_-]/g, ' ');
   return `${attempt.topicTitle} · ${attempt.lessonTitle}`;
 }
 
@@ -255,8 +258,12 @@ function DashboardContent() {
               />
               <ProgressCard
                 label="Game progress"
-                value="Not tracked"
-                detail="Separate game sessions are not saved to the student database"
+                value={`${dashboard.gameCompletions.length}`}
+                detail={
+                  dashboard.gameCompletions.length > 0
+                    ? `${dashboard.gameCompletions.length} saved games · latest score ${dashboard.gameCompletions[0].score} XP`
+                    : 'No completed games saved yet'
+                }
               />
             </div>
 
@@ -357,7 +364,9 @@ function DashboardContent() {
                         </span>
                       </div>
                       <p className="mt-1 text-sm text-slate-600">
-                        {attempt.score}/{attempt.totalQuestions} correct ({attempt.percentage}%)
+                        {attempt.kind === 'game'
+                          ? `${attempt.score} XP earned`
+                          : `${attempt.score}/${attempt.totalQuestions} correct (${attempt.percentage}%)`}
                       </p>
                     </li>
                   ))}

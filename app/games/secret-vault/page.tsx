@@ -34,6 +34,8 @@ export default function SecretVaultPage() {
   return (
     <Region3DGame
       title="SECRET VAULT"
+      gameId="secret-vault"
+      topicKey="trade-secret"
       subtitle="Sort, secure, and protect a small business’s secrets"
       description="Sort private information from public information, choose a stronger passphrase, lock the documents, and set sensible access rules."
       accent="from-emerald-500 via-teal-500 to-cyan-700"

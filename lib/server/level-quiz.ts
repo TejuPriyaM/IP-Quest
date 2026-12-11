@@ -6,6 +6,7 @@ import { getLearnModuleBySlug } from '@/lib/learn';
 import { appwriteConfig } from '@/lib/appwrite';
 import { isTeacherTeamMember } from '@/lib/server/teachers';
 import { QUIZ_LEVEL_COUNT, QUIZ_PASS_PERCENTAGE, QUIZ_QUESTIONS_PER_LEVEL } from '@/lib/server/quiz-config';
+import { StudentActivityError, updateScoredActivity } from '@/lib/server/student-activity';
 
 const questionsTableId = 'questions';
 const quizAttemptsTableId = 'quiz_attempts';
@@ -70,7 +71,17 @@ type PerformanceHistoryEntry = {
   | { kind: 'level'; level: number; passed: boolean }
   | { kind: 'teacher'; passed: boolean }
   | { kind: 'assessment'; lessonId: string; lessonTitle: string }
+  | { kind: 'game'; gameId: string }
 );
+
+type GamePerformanceEntry = {
+  attemptId: string;
+  topicId: string;
+  topicTitle: string;
+  gameId: string;
+  score: number;
+  completedAt: string;
+};
 
 export type LevelQuizErrorStatus = 400 | 401 | 403 | 404 | 409 | 500;
 
@@ -479,15 +490,35 @@ export async function getLevelQuizProgress(jwt: string, topicId: string) {
 
 export async function getQuizPerformanceHistoryForUserId(userId: string, mappingJwt?: string) {
   if (!userId.trim()) throw new LevelQuizError('A valid student is required.', 400);
-  const attempts = (await getAttemptRows(userId)).filter((attempt) =>
+  const savedAttempts = await getAttemptRows(userId);
+  const gameAttempts = savedAttempts.filter((attempt) =>
+    attempt.status === 'completed' &&
+    Number.isInteger(attempt.score) &&
+    attempt.score >= 0 &&
+    attempt.total_questions === 0 &&
+    typeof attempt.completed_at === 'string' &&
+    (() => {
+      try {
+        const metadata: unknown = JSON.parse(attempt.responses ?? '');
+        return typeof metadata === 'object' && metadata !== null &&
+          (metadata as Record<string, unknown>).version === 1 &&
+          (metadata as Record<string, unknown>).kind === 'game' &&
+          typeof (metadata as Record<string, unknown>).gameId === 'string';
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  const attempts = savedAttempts.filter((attempt) =>
     Number.isInteger(attempt.total_questions) &&
     attempt.total_questions > 0 &&
     Number.isInteger(attempt.score) &&
     attempt.score >= 0 &&
     attempt.score <= attempt.total_questions &&
-    typeof attempt.completed_at === 'string',
+    typeof attempt.completed_at === 'string' &&
+    attempt.status !== 'game',
   );
-  const topicIds = Array.from(new Set(attempts.map((attempt) => attempt.topic_id)));
+  const topicIds = Array.from(new Set([...attempts, ...gameAttempts].map((attempt) => attempt.topic_id)));
   const lessonIds = Array.from(new Set(attempts.map(getLessonAssessmentId).filter((lessonId): lessonId is string => Boolean(lessonId))));
   const tablesDb = mappingJwt ? getJwtTables(mappingJwt) : getPrivilegedTables();
 
@@ -535,12 +566,32 @@ export async function getQuizPerformanceHistoryForUserId(userId: string, mapping
       }
       return entries;
     }, []).sort((first, second) => new Date(first.completedAt).getTime() - new Date(second.completedAt).getTime());
+  const gameHistory: GamePerformanceEntry[] = gameAttempts.flatMap((attempt) => {
+    let metadata: Record<string, unknown>;
+    try {
+      metadata = JSON.parse(attempt.responses ?? '') as Record<string, unknown>;
+    } catch {
+      return [];
+    }
+    const gameId = metadata.gameId;
+    const topicTitle = topicTitles.get(attempt.topic_id);
+    if (typeof gameId !== 'string' || !topicTitle) return [];
+    return [{
+      attemptId: attempt.$id,
+      topicId: attempt.topic_id,
+      topicTitle,
+      gameId,
+      score: attempt.score,
+      completedAt: attempt.completed_at,
+    }];
+  }).sort((first, second) => new Date(second.completedAt).getTime() - new Date(first.completedAt).getTime());
 
   return {
     quizAttempts: history.filter((attempt) => attempt.kind === 'quiz'),
     levelAttempts: history.filter((attempt) => attempt.kind === 'level'),
     teacherQuizAttempts: history.filter((attempt) => attempt.kind === 'teacher'),
     lessonAssessments: history.filter((attempt) => attempt.kind === 'assessment'),
+    gameCompletions: gameHistory,
   };
 }
 
@@ -762,7 +813,7 @@ export async function completeLevelAttempt(jwt: string, attemptId: string) {
   const attempt = await getAttempt(attemptId.trim());
   assertAttemptOwner(attempt, user.$id);
   await getVerifiedTopic(attempt.topic_id);
-  if (attempt.status !== 'in_progress' || !Number.isInteger(attempt.level)) {
+  if ((attempt.status !== 'in_progress' && attempt.status !== 'completed') || !Number.isInteger(attempt.level)) {
     throw new LevelQuizError('This attempt is already complete or invalid.', 409);
   }
   const responses = parseResponses(attempt.responses);
@@ -806,10 +857,13 @@ export async function completeLevelAttempt(jwt: string, attemptId: string) {
   const percentage = Math.round((score / totalQuestions) * 100);
   const passed = percentage >= QUIZ_PASS_PERCENTAGE;
   const completedAt = new Date().toISOString();
+  let completedAttempt: QuizAttempt;
   try {
-    await getPrivilegedTables().updateRow<QuizAttempt>({
+    completedAttempt = await updateScoredActivity<QuizAttempt>({
+      tables: getPrivilegedTables(),
       databaseId: getDatabaseId(),
-      tableId: quizAttemptsTableId,
+      userId: user.$id,
+      topicId: attempt.topic_id,
       rowId: attempt.$id,
       data: {
         score,
@@ -819,21 +873,27 @@ export async function completeLevelAttempt(jwt: string, attemptId: string) {
         passed,
         responses: serializeResponses({ ...responses, answers: reviewAnswers }),
       },
+      score,
+      totalQuestions,
+      completedAt,
     });
   } catch (error) {
+    if (error instanceof StudentActivityError) {
+      throw new LevelQuizError(error.message, 500);
+    }
     throw getAttemptWriteError('Unable to save the level result.', error);
   }
 
   return {
-    attemptId: attempt.$id,
-    topicId: attempt.topic_id,
-    level: attempt.level,
-    score,
-    totalQuestions,
-    wrong: totalQuestions - score,
-    percentage,
-    passed,
-    completedAt,
+    attemptId: completedAttempt.$id,
+    topicId: completedAttempt.topic_id,
+    level: completedAttempt.level as number,
+    score: completedAttempt.score,
+    totalQuestions: completedAttempt.total_questions,
+    wrong: completedAttempt.total_questions - completedAttempt.score,
+    percentage: Math.round((completedAttempt.score / completedAttempt.total_questions) * 100),
+    passed: completedAttempt.passed === true,
+    completedAt: completedAttempt.completed_at,
     passPercentage: QUIZ_PASS_PERCENTAGE,
   };
 }

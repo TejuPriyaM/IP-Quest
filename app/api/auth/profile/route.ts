@@ -133,6 +133,7 @@ export async function POST(request: Request) {
 				user_id: user.$id,
 				display_name: profileInput.displayName.trim(),
 				role: profileInput.role,
+				total_points: 0,
 				created_at: new Date().toISOString(),
 			},
 		});

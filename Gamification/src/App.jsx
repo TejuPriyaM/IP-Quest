@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { IP_COLLECTIBLE_CARDS } from './data/ipContent';
 import { soundFx } from './utils/sound';
 import { HeaderNav } from './components/HeaderNav';
@@ -21,41 +21,43 @@ import { IPLockerMiniGame } from './components/games/IPLockerMiniGame';
 import { StudentArcadeHub } from './components/games/StudentArcadeHub';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import confetti from 'canvas-confetti';
+import { createQuizJWT } from '../../lib/auth';
+import { notifyDashboardDataChanged } from '../../lib/dashboard-events';
 
 const STORAGE_KEY = 'ip_quest_player_stats_v1';
 
 const INITIAL_STATS= {
-  xp: 140,
+  xp: 0,
   level: 1,
-  coins: 45,
-  stars: 3,
-  streak: 3,
+  coins: 0,
+  stars: 0,
+  streak: 0,
   lastDailyDate: null,
   unlockedRegions: ['patent', 'copyright', 'trademark', 'trade_secret', 'plagiarism'],
   completedMissions: [],
-  collectedCards: ['card_patent'],
-  badges: ['Patent Pioneer'],
+  collectedCards: [],
+  badges: [],
   soundEnabled: true,
   difficulty: 'intermediate',
   analytics: {
     attemptsByConcept: {
-      patent: 4,
-      copyright: 3,
-      trademark: 3,
-      trade_secret: 2,
-      plagiarism: 3
+      patent: 0,
+      copyright: 0,
+      trademark: 0,
+      trade_secret: 0,
+      plagiarism: 0
     },
     correctByConcept: {
-      patent: 3,
-      copyright: 3,
-      trademark: 2,
-      trade_secret: 2,
-      plagiarism: 3
+      patent: 0,
+      copyright: 0,
+      trademark: 0,
+      trade_secret: 0,
+      plagiarism: 0
     },
-    hintsUsed: 2,
+    hintsUsed: 0,
     confusions: {},
-    timeSpentSeconds: 480,
-    lastActiveDate: new Date().toISOString()
+    timeSpentSeconds: 0,
+    lastActiveDate: null
   }
 };
 
@@ -75,6 +77,10 @@ export default function App() {
   const [showConceptsGuideModal, setShowConceptsGuideModal] = useState(false);
   const [showLegalModal, setShowLegalModal] = useState(false);
   const [levelUpAlert, setLevelUpAlert] = useState(null);
+  const [gameSaveError, setGameSaveError] = useState('');
+  const [gameSavePending, setGameSavePending] = useState(false);
+  const pendingGameReward = useRef(null);
+  const savingGameReward = useRef(false);
 
   // Save stats on change
   useEffect(() => {
@@ -110,14 +116,13 @@ export default function App() {
     }
   };
 
-  const addRewards = ( xpEarned, coinsEarned, starsEarned, concept) => {
+  const applyRewards = ({ xpEarned, coinsEarned, starsEarned, concept }) => {
     setStats(prev => {
       const newXp = prev.xp + xpEarned;
       const newCoins = prev.coins + coinsEarned;
       const newStars = prev.stars + starsEarned;
       const newLevel = Math.max(1, Math.floor(newXp / 150) + 1);
 
-      // Trigger level-up fanfare if leveled up
       if (newLevel > prev.level) {
         soundFx.playLevelUp();
         confetti({ particleCount: 100, spread: 100, origin: { y: 0.6 } });
@@ -153,6 +158,60 @@ export default function App() {
     });
   };
 
+  const submitGameReward = async (reward) => {
+    if (pendingGameReward.current !== reward || savingGameReward.current) return;
+    savingGameReward.current = true;
+    setGameSavePending(true);
+    try {
+      const jwt = await createQuizJWT();
+      const response = await fetch('/api/games/complete', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${jwt}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          completionId: reward.completionId,
+          gameId: reward.gameId,
+          topicKey: reward.topicKey,
+          score: reward.xpEarned,
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = payload && typeof payload.error === 'string'
+          ? payload.error
+          : 'Unable to save this game result.';
+        throw new Error(message);
+      }
+
+      setGameSaveError('');
+      notifyDashboardDataChanged();
+      pendingGameReward.current = null;
+      applyRewards(reward);
+    } catch (error) {
+      setGameSaveError(error instanceof Error ? error.message : 'Unable to save this game result.');
+    } finally {
+      savingGameReward.current = false;
+      setGameSavePending(false);
+    }
+  };
+
+  const addRewards = async (xpEarned, coinsEarned, starsEarned, concept) => {
+    if (pendingGameReward.current) return;
+    const reward = {
+      completionId: crypto.randomUUID(),
+      gameId: gameMode,
+      topicKey: concept || currentRealm,
+      xpEarned,
+      coinsEarned,
+      starsEarned,
+      concept,
+    };
+    pendingGameReward.current = reward;
+    await submitGameReward(reward);
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans selection:bg-amber-400 selection:text-slate-950">
       <HeaderNav
@@ -181,6 +240,19 @@ export default function App() {
             : 'flex-1 w-full h-[calc(100vh-5rem)] p-2 sm:p-3 overflow-hidden flex flex-col'
         }
       >
+        {gameSaveError && (
+          <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800" role="alert">
+            <p>{gameSaveError} Your rewards are still pending.</p>
+            <button
+              type="button"
+              onClick={() => pendingGameReward.current && void submitGameReward(pendingGameReward.current)}
+              disabled={gameSavePending}
+              className="mt-2 rounded-lg border border-rose-400 px-3 py-2 font-semibold disabled:opacity-50"
+            >
+              {gameSavePending ? 'Saving...' : 'Retry saving rewards'}
+            </button>
+          </div>
+        )}
         {/* MODE 0: Student & Teacher Learning Dashboard */}
         {gameMode === 'dashboard' && (
           <TeacherDashboard

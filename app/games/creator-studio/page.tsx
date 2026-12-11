@@ -26,6 +26,8 @@ export default function CreatorStudioPage() {
   return (
     <Region3DGame
       title="CREATOR STUDIO"
+      gameId="creator-studio"
+      topicKey="copyright"
       subtitle="Make art and give creators credit"
       description="Create a picture, compare it with another artist’s work, and learn how to show who made what."
       accent="from-pink-500 via-rose-500 to-orange-500"

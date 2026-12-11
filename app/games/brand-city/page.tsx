@@ -25,6 +25,8 @@ export default function BrandCityPage() {
   return (
     <Region3DGame
       title="BRAND CITY"
+      gameId="brand-city"
+      topicKey="trademark"
       subtitle="Design a shop sign people can recognise"
       description="Choose a shop name and symbol, compare nearby signs, and learn how brands help customers tell shops apart."
       accent="from-violet-500 via-purple-500 to-indigo-700"

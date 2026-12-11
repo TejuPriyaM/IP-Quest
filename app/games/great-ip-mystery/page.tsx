@@ -25,6 +25,8 @@ export default function GreatIpMysteryPage() {
   return (
     <Region3DGame
       title="THE GREAT IP MYSTERY"
+      gameId="great-ip-mystery"
+      topicKey="patent"
       subtitle="Explore how a small business uses ideas and creative work"
       description="Visit five rooms to learn about an invention, artwork, a brand, private information, and research sources."
       accent="from-indigo-600 via-violet-600 to-sky-700"

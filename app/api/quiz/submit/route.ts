@@ -3,6 +3,7 @@ import { submitQuiz, QuizSubmissionError, type QuizSubmission } from '@/lib/serv
 
 type QuizRequestBody = {
 	topicId?: unknown;
+	completionId?: unknown;
 	answers?: unknown;
 };
 
@@ -41,7 +42,12 @@ export async function POST(request: Request) {
 		return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
 	}
 
-	if (typeof body.topicId !== 'string' || !body.topicId.trim() || !isAnswerList(body.answers)) {
+	if (
+		typeof body.topicId !== 'string' ||
+		!body.topicId.trim() ||
+		(body.completionId !== undefined && (typeof body.completionId !== 'string' || !body.completionId.trim())) ||
+		!isAnswerList(body.answers)
+	) {
 		return NextResponse.json({ error: 'A valid topic and answers are required.' }, { status: 400 });
 	}
 
@@ -49,6 +55,7 @@ export async function POST(request: Request) {
 		const result = await submitQuiz({
 			jwt,
 			topicId: body.topicId,
+			completionId: typeof body.completionId === 'string' ? body.completionId : undefined,
 			answers: body.answers,
 		});
 

@@ -7,6 +7,9 @@ const appwriteMock = vi.hoisted(() => ({
   getRow: vi.fn(),
   createRow: vi.fn(),
   updateRow: vi.fn(),
+  createTransaction: vi.fn(),
+  updateTransaction: vi.fn(),
+  incrementRowColumn: vi.fn(),
   deleteRow: vi.fn(),
   attemptRows: [] as Array<Record<string, unknown>>,
   questionRows: [] as Array<Record<string, unknown>>,
@@ -47,6 +50,9 @@ vi.mock('node-appwrite', () => {
     getRow(params: unknown) { return appwriteMock.getRow(this.client.authMode, params); }
     createRow(params: unknown) { return appwriteMock.createRow(this.client.authMode, params); }
     updateRow(params: unknown) { return appwriteMock.updateRow(this.client.authMode, params); }
+    createTransaction(params: unknown) { return appwriteMock.createTransaction(params); }
+    updateTransaction(params: unknown) { return appwriteMock.updateTransaction(params); }
+    incrementRowColumn(params: unknown) { return appwriteMock.incrementRowColumn(params); }
     deleteRow(params: unknown) { return appwriteMock.deleteRow(this.client.authMode, params); }
   }
 
@@ -138,7 +144,12 @@ beforeEach(() => {
   });
   appwriteMock.getRow.mockImplementation(async (_authMode: string, rawParams: unknown) => {
     const params = rawParams as { tableId: string; rowId: string };
-    if (params.tableId === 'profiles') return { $id: 'student-1', role: appwriteMock.profileRole };
+    if (params.tableId === 'profiles') return {
+      $id: 'student-1',
+      user_id: 'student-1',
+      role: appwriteMock.profileRole,
+      total_points: 0,
+    };
     if (params.tableId === 'topics') {
       return { $id: 'topic-1', title: 'Patent', slug: 'patent', is_published: appwriteMock.topicPublished };
     }
@@ -183,6 +194,9 @@ beforeEach(() => {
     const params = rawParams as { rowId: string; data: Record<string, unknown> };
     return { $id: params.rowId, ...params.data };
   });
+  appwriteMock.createTransaction.mockResolvedValue({ $id: 'test-transaction' });
+  appwriteMock.updateTransaction.mockResolvedValue({});
+  appwriteMock.incrementRowColumn.mockResolvedValue({});
   appwriteMock.deleteRow.mockResolvedValue({});
 });
 

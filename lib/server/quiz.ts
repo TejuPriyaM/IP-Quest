@@ -4,6 +4,7 @@ import { Client, ID, Query, TablesDB, type Models } from 'node-appwrite';
 import { appwriteConfig } from '@/lib/appwrite';
 import { getLearnModuleBySlug } from '@/lib/learn';
 import { verifyQuizStudent } from '@/lib/server/level-quiz';
+import { createActivityRowId, createScoredActivity, StudentActivityError } from '@/lib/server/student-activity';
 
 const questionsTableId = 'questions';
 const quizAttemptsTableId = 'quiz_attempts';
@@ -12,6 +13,7 @@ const topicsTableId = 'topics';
 export type QuizSubmission = {
 	jwt: string;
 	topicId: string;
+	completionId?: string;
 	answers: Array<{
 		questionId: string;
 		selectedAnswer: string;
@@ -47,6 +49,7 @@ export type StudentQuizQuestion = Pick<
 export type TeacherQuizSubmission = {
 	jwt: string;
 	topicId: string;
+	completionId?: string;
 	answers: Array<{ questionId: string; selectedAnswer: string }>;
 };
 
@@ -69,6 +72,9 @@ type QuizAttempt = Models.Row & {
 	score: number;
 	total_questions: number;
 	completed_at: string;
+	status?: string;
+	passed?: boolean;
+	responses?: string;
 };
 
 export class QuizSubmissionError extends Error {
@@ -204,22 +210,32 @@ export async function submitQuiz(submission: QuizSubmission): Promise<QuizSubmis
 
 	const totalQuestions = canonicalQuestions.length;
 	const percentage = Math.round((score / totalQuestions) * 100);
+	const completedAt = new Date().toISOString();
 	let attempt: QuizAttempt;
-
 	try {
-		attempt = await tablesDb.createRow<QuizAttempt>({
+		({ attempt } = await createScoredActivity<QuizAttempt>({
+			tables: tablesDb,
 			databaseId,
-			tableId: quizAttemptsTableId,
-			rowId: ID.unique(),
+			userId: user.$id,
+			topicId: submission.topicId.trim(),
+			rowId: submission.completionId
+				? createActivityRowId(user.$id, `quiz:${submission.completionId}`)
+				: ID.unique(),
 			data: {
 				user_id: user.$id,
 				topic_id: submission.topicId.trim(),
 				score,
 				total_questions: totalQuestions,
-				completed_at: new Date().toISOString(),
+				completed_at: completedAt,
 			},
-		});
+			score,
+			totalQuestions,
+			completedAt,
+		}));
 	} catch (error) {
+		if (error instanceof StudentActivityError) {
+			throw new QuizSubmissionError(error.message, 500);
+		}
 		throw getAppwriteError(error, 'Unable to save your quiz attempt.');
 	}
 
@@ -227,9 +243,9 @@ export async function submitQuiz(submission: QuizSubmission): Promise<QuizSubmis
 		success: true,
 		attemptId: attempt.$id,
 		topicId: submission.topicId.trim(),
-		score,
-		totalQuestions,
-		percentage,
+		score: attempt.score,
+		totalQuestions: attempt.total_questions,
+		percentage: Math.round((attempt.score / attempt.total_questions) * 100),
 	};
 }
 
@@ -373,6 +389,36 @@ export async function submitTeacherQuiz(submission: TeacherQuizSubmission): Prom
 			throw new QuizSubmissionError('One or more submitted answers are invalid.', 400);
 		}
 		if (isTeacherAnswerCorrect(question, answer)) score += 1;
+	}
+	const user = await verifyQuizStudent(submission.jwt);
+	const completedAt = new Date().toISOString();
+	try {
+		await createScoredActivity<QuizAttempt>({
+			tables: new TablesDB(getQuizAppwriteClient()),
+			databaseId: appwriteConfig.databaseId,
+			userId: user.$id,
+			topicId: submission.topicId.trim(),
+			rowId: submission.completionId
+				? createActivityRowId(user.$id, `teacher-quiz:${submission.completionId}`)
+				: ID.unique(),
+			data: {
+				user_id: user.$id,
+				topic_id: submission.topicId.trim(),
+				score,
+				total_questions: questions.length,
+				completed_at: completedAt,
+				status: 'completed',
+				passed: score === questions.length,
+			},
+			score,
+			totalQuestions: questions.length,
+			completedAt,
+		});
+	} catch (error) {
+		if (error instanceof StudentActivityError) {
+			throw new QuizSubmissionError(error.message, 500);
+		}
+		throw getAppwriteError(error, 'Unable to save your Teacher Quiz result.');
 	}
 	return {
 		score,

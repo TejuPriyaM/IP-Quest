@@ -51,12 +51,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid assessment submission.' }, { status: 400 });
   }
 
-  if (typeof body.topicId !== 'string' || typeof body.lessonId !== 'string' || !Array.isArray(body.answers)) {
+  if (
+    typeof body.topicId !== 'string' ||
+    typeof body.lessonId !== 'string' ||
+    (body.completionId !== undefined && (typeof body.completionId !== 'string' || !body.completionId.trim())) ||
+    !Array.isArray(body.answers)
+  ) {
     return NextResponse.json({ error: 'A topic, lesson, and answers are required.' }, { status: 400 });
   }
 
   try {
-    return NextResponse.json(await submitLessonAssessment(jwt, body.topicId, body.lessonId, body.answers as Array<{ questionId: string; selectedOption: string }>));
+    return NextResponse.json(await submitLessonAssessment(
+      jwt,
+      body.topicId,
+      body.lessonId,
+      body.answers as Array<{ questionId: string; selectedOption: string }>,
+      typeof body.completionId === 'string' ? body.completionId : undefined,
+    ));
   } catch (error) {
     return getErrorResponse(error);
   }

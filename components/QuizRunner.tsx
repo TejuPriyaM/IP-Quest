@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { createQuizJWT } from '@/lib/auth';
+import { notifyDashboardDataChanged } from '@/lib/dashboard-events';
 
 type QuizQuestion = {
   id: string;
@@ -101,6 +102,7 @@ export default function QuizRunner({ topic, mode = 'standard', onExit }: QuizRun
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submissionLock = useRef(false);
   const answerCheckLock = useRef(false);
+  const completionId = useRef('');
   const [isCheckingAnswer, setIsCheckingAnswer] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
@@ -116,6 +118,7 @@ export default function QuizRunner({ topic, mode = 'standard', onExit }: QuizRun
       setCurrentIndex(0);
       setTeacherResult(null);
       answerCheckLock.current = false;
+      completionId.current = '';
 
       try {
         const jwt = await createQuizJWT();
@@ -143,6 +146,7 @@ export default function QuizRunner({ topic, mode = 'standard', onExit }: QuizRun
         }
 
         if (isActive) {
+          completionId.current = crypto.randomUUID();
           setQuestions(payload.questions.map((question) => ({
             id: question.$id,
             question: question.question_text,
@@ -249,7 +253,7 @@ export default function QuizRunner({ topic, mode = 'standard', onExit }: QuizRun
             Authorization: `Bearer ${jwt}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ topicId: topic.id, answers: submittedAnswers }),
+          body: JSON.stringify({ topicId: topic.id, completionId: completionId.current, answers: submittedAnswers }),
         });
         const payload: unknown = await response.json().catch(() => null);
         if (!response.ok) {
@@ -263,6 +267,7 @@ export default function QuizRunner({ topic, mode = 'standard', onExit }: QuizRun
           setSubmissionError('We could not confirm your Teacher Quiz result. Please try again.');
           return;
         }
+        notifyDashboardDataChanged();
         setTeacherResult(payload);
         return;
       }
@@ -273,7 +278,7 @@ export default function QuizRunner({ topic, mode = 'standard', onExit }: QuizRun
           Authorization: `Bearer ${jwt}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ topicId: topic.id, answers: submittedAnswers }),
+        body: JSON.stringify({ topicId: topic.id, completionId: completionId.current, answers: submittedAnswers }),
       });
 
       if (!response.ok) {
@@ -296,6 +301,7 @@ export default function QuizRunner({ topic, mode = 'standard', onExit }: QuizRun
         return;
       }
 
+      notifyDashboardDataChanged();
       const parameters = new URLSearchParams({ attemptId: result.attemptId });
       window.location.assign(`/games/results?${parameters.toString()}`);
     } catch {
